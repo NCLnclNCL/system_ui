@@ -1,0 +1,34 @@
+package com.color.support.widget.navigation;
+
+import android.content.Context;
+import android.view.MenuItem;
+import android.view.SubMenu;
+import androidx.annotation.RestrictTo;
+import androidx.appcompat.view.menu.MenuBuilder;
+import androidx.appcompat.view.menu.MenuItemImpl;
+
+/* JADX INFO: loaded from: classes2.dex */
+@RestrictTo({RestrictTo.Scope.LIBRARY_GROUP})
+public final class ColorNavigationMenu extends MenuBuilder {
+    public static final int MAX_ITEM_COUNT = 5;
+
+    public ColorNavigationMenu(Context context) {
+        super(context);
+    }
+
+    @Override // androidx.appcompat.view.menu.MenuBuilder, android.view.Menu
+    public SubMenu addSubMenu(int i, int i2, int i3, CharSequence charSequence) {
+        throw new UnsupportedOperationException("BottomNavigationView does not support submenus");
+    }
+
+    @Override // androidx.appcompat.view.menu.MenuBuilder
+    protected MenuItem addInternal(int i, int i2, int i3, CharSequence charSequence) {
+        stopDispatchingItemsChanged();
+        MenuItem menuItemAddInternal = super.addInternal(i, i2, i3, charSequence);
+        if (menuItemAddInternal instanceof MenuItemImpl) {
+            ((MenuItemImpl) menuItemAddInternal).setExclusiveCheckable(true);
+        }
+        startDispatchingItemsChanged();
+        return menuItemAddInternal;
+    }
+}

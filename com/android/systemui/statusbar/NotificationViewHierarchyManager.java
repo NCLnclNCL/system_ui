@@ -1,0 +1,347 @@
+package com.android.systemui.statusbar;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Trace;
+import android.util.Log;
+import android.view.View;
+import android.view.ViewGroup;
+import com.android.systemui.Dependency;
+import com.android.systemui.R;
+import com.android.systemui.bubbles.BubbleData;
+import com.android.systemui.plugins.statusbar.StatusBarStateController;
+import com.android.systemui.statusbar.notification.DynamicPrivacyController;
+import com.android.systemui.statusbar.notification.NotificationEntryManager;
+import com.android.systemui.statusbar.notification.VisualStabilityManager;
+import com.android.systemui.statusbar.notification.collection.NotificationEntry;
+import com.android.systemui.statusbar.notification.row.ExpandableNotificationRow;
+import com.android.systemui.statusbar.notification.stack.NotificationListContainer;
+import com.android.systemui.statusbar.phone.NotificationGroupManager;
+import com.android.systemui.statusbar.phone.ShadeController;
+import com.android.systemui.util.Assert;
+import com.coloros.common.feature.ColorOSFeatureOption;
+import com.coloros.common.util.LogUtil;
+import com.coloros.systemui.notification.NotificationCenterManager;
+import com.coloros.systemui.notification.helper.KeyguardHelper;
+import com.coloros.systemui.notification.helper.NotificationCenterHelper;
+import dagger.Lazy;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Stack;
+import javax.inject.Inject;
+import javax.inject.Named;
+import javax.inject.Singleton;
+
+/* JADX INFO: loaded from: classes2.dex */
+@Singleton
+public class NotificationViewHierarchyManager implements DynamicPrivacyController.Listener {
+    private static final String TAG = "NotificationViewHierarchyManager";
+    private final boolean mAlwaysExpandNonGroupedNotification;
+    private final BubbleData mBubbleData;
+    private final DynamicPrivacyController mDynamicPrivacyController;
+    private final NotificationEntryManager mEntryManager;
+    protected final NotificationGroupManager mGroupManager;
+    private final Handler mHandler;
+    private boolean mIsHandleDynamicPrivacyChangeScheduled;
+    private NotificationListContainer mListContainer;
+    protected final NotificationLockscreenUserManager mLockscreenUserManager;
+    private boolean mPerformingUpdate;
+    private NotificationPresenter mPresenter;
+    private final Lazy<ShadeController> mShadeController;
+    private final SysuiStatusBarStateController mStatusBarStateController;
+    private final HashMap<ExpandableNotificationRow, List<ExpandableNotificationRow>> mTmpChildOrderMap = new HashMap<>();
+    protected final VisualStabilityManager mVisualStabilityManager;
+
+    @Inject
+    public NotificationViewHierarchyManager(Context context, @Named(Dependency.MAIN_HANDLER_NAME) Handler handler, NotificationLockscreenUserManager notificationLockscreenUserManager, NotificationGroupManager notificationGroupManager, VisualStabilityManager visualStabilityManager, StatusBarStateController statusBarStateController, NotificationEntryManager notificationEntryManager, Lazy<ShadeController> lazy, BubbleData bubbleData, DynamicPrivacyController dynamicPrivacyController) {
+        this.mHandler = handler;
+        this.mLockscreenUserManager = notificationLockscreenUserManager;
+        this.mGroupManager = notificationGroupManager;
+        this.mVisualStabilityManager = visualStabilityManager;
+        this.mStatusBarStateController = (SysuiStatusBarStateController) statusBarStateController;
+        this.mEntryManager = notificationEntryManager;
+        this.mShadeController = lazy;
+        this.mAlwaysExpandNonGroupedNotification = context.getResources().getBoolean(R.bool.config_alwaysExpandNonGroupedNotifications);
+        this.mBubbleData = bubbleData;
+        this.mDynamicPrivacyController = dynamicPrivacyController;
+        dynamicPrivacyController.addListener(this);
+    }
+
+    public void setUpWithPresenter(NotificationPresenter notificationPresenter, NotificationListContainer notificationListContainer) {
+        this.mPresenter = notificationPresenter;
+        this.mListContainer = notificationListContainer;
+        if (NotificationCenterManager.getInstance().getHelper(NotificationCenterHelper.class) != null) {
+            NotificationCenterHelper.setNotificationData(this.mEntryManager.getNotificationData());
+        }
+    }
+
+    public void updateNotificationViews() {
+        Assert.isMainThread();
+        beginUpdate();
+        ArrayList<NotificationEntry> activeNotifications = this.mEntryManager.getNotificationData().getActiveNotifications();
+        ArrayList arrayList = new ArrayList(activeNotifications.size());
+        int size = activeNotifications.size();
+        int i = 0;
+        while (true) {
+            if (i >= size) {
+                break;
+            }
+            NotificationEntry notificationEntry = activeNotifications.get(i);
+            if (!notificationEntry.isRowDismissed() && !notificationEntry.isRowRemoved() && (!this.mBubbleData.hasBubbleWithKey(notificationEntry.key) || notificationEntry.showInShadeWhenBubble())) {
+                int userId = notificationEntry.notification.getUserId();
+                int currentUserId = this.mLockscreenUserManager.getCurrentUserId();
+                boolean zIsLockscreenPublicMode = this.mLockscreenUserManager.isLockscreenPublicMode(currentUserId);
+                boolean z = zIsLockscreenPublicMode || this.mLockscreenUserManager.isLockscreenPublicMode(userId);
+                if (z && this.mDynamicPrivacyController.isDynamicallyUnlocked() && (userId == currentUserId || userId == -1 || !this.mLockscreenUserManager.needsSeparateWorkChallenge(userId))) {
+                    z = false;
+                }
+                boolean zNeedsRedaction = this.mLockscreenUserManager.needsRedaction(notificationEntry);
+                notificationEntry.getRow().setSensitive(z && zNeedsRedaction, zIsLockscreenPublicMode && !this.mLockscreenUserManager.userAllowsPrivateNotificationsInPublic(currentUserId));
+                notificationEntry.getRow().updateEncrypted();
+                notificationEntry.getRow().setNeedsRedaction(zNeedsRedaction);
+                if (ColorOSFeatureOption.isColorOSStyle()) {
+                    ((KeyguardHelper) NotificationCenterManager.getInstance().getHelper(KeyguardHelper.class)).updateGroupSummaryPostTime(notificationEntry, this.mGroupManager);
+                }
+                if (this.mGroupManager.isChildInGroupWithSummary(notificationEntry.notification)) {
+                    NotificationEntry groupSummary = this.mGroupManager.getGroupSummary(notificationEntry.notification);
+                    List<ExpandableNotificationRow> arrayList2 = this.mTmpChildOrderMap.get(groupSummary.getRow());
+                    if (arrayList2 == null) {
+                        arrayList2 = new ArrayList<>();
+                        this.mTmpChildOrderMap.put(groupSummary.getRow(), arrayList2);
+                    }
+                    arrayList2.add(notificationEntry.getRow());
+                } else {
+                    arrayList.add(notificationEntry.getRow());
+                }
+            }
+            i++;
+        }
+        if (ColorOSFeatureOption.isColorOSStyle()) {
+            ((KeyguardHelper) NotificationCenterManager.getInstance().getHelper(KeyguardHelper.class)).updateOlderChildrenToSummaryPostTimeAndClose(activeNotifications, this.mGroupManager);
+        }
+        ArrayList<ExpandableNotificationRow> arrayList3 = new ArrayList();
+        for (int i2 = 0; i2 < this.mListContainer.getContainerChildCount(); i2++) {
+            View containerChildAt = this.mListContainer.getContainerChildAt(i2);
+            if (!arrayList.contains(containerChildAt) && (containerChildAt instanceof ExpandableNotificationRow)) {
+                ExpandableNotificationRow expandableNotificationRow = (ExpandableNotificationRow) containerChildAt;
+                if (!expandableNotificationRow.isBlockingHelperShowing()) {
+                    arrayList3.add(expandableNotificationRow);
+                }
+            }
+        }
+        for (ExpandableNotificationRow expandableNotificationRow2 : arrayList3) {
+            if (this.mGroupManager.isChildInGroupWithSummary(expandableNotificationRow2.getStatusBarNotification())) {
+                this.mListContainer.setChildTransferInProgress(true);
+            }
+            if (expandableNotificationRow2.isSummaryWithChildren()) {
+                expandableNotificationRow2.removeAllChildren();
+            }
+            this.mListContainer.removeContainerView(expandableNotificationRow2);
+            this.mListContainer.setChildTransferInProgress(false);
+        }
+        removeNotificationChildren();
+        int i3 = 0;
+        while (i3 < arrayList.size()) {
+            View view = (View) arrayList.get(i3);
+            if (view.getParent() == null) {
+                this.mVisualStabilityManager.notifyViewAddition(view);
+                this.mListContainer.addContainerView(view);
+            } else if (!this.mListContainer.containsView(view)) {
+                arrayList.remove(view);
+                i3--;
+            }
+            i3++;
+        }
+        addNotificationChildrenAndSort();
+        int i4 = 0;
+        for (int i5 = 0; i5 < this.mListContainer.getContainerChildCount(); i5++) {
+            View containerChildAt2 = this.mListContainer.getContainerChildAt(i5);
+            if ((containerChildAt2 instanceof ExpandableNotificationRow) && !((ExpandableNotificationRow) containerChildAt2).isBlockingHelperShowing()) {
+                ExpandableNotificationRow expandableNotificationRow3 = (ExpandableNotificationRow) arrayList.get(i4);
+                if (containerChildAt2 != expandableNotificationRow3) {
+                    if (this.mVisualStabilityManager.canReorderNotification(expandableNotificationRow3)) {
+                        this.mListContainer.changeViewPosition(expandableNotificationRow3, i5);
+                    } else {
+                        this.mVisualStabilityManager.addReorderingAllowedCallback(this.mEntryManager);
+                    }
+                }
+                i4++;
+            }
+        }
+        this.mVisualStabilityManager.onReorderingFinished();
+        this.mTmpChildOrderMap.clear();
+        updateRowStatesInternal();
+        this.mListContainer.onNotificationViewUpdateFinished();
+        endUpdate();
+    }
+
+    private void addNotificationChildrenAndSort() {
+        boolean zApplyChildOrder = false;
+        for (int i = 0; i < this.mListContainer.getContainerChildCount(); i++) {
+            View containerChildAt = this.mListContainer.getContainerChildAt(i);
+            if (containerChildAt instanceof ExpandableNotificationRow) {
+                ExpandableNotificationRow expandableNotificationRow = (ExpandableNotificationRow) containerChildAt;
+                List<ExpandableNotificationRow> notificationChildren = expandableNotificationRow.getNotificationChildren();
+                List<ExpandableNotificationRow> list = this.mTmpChildOrderMap.get(expandableNotificationRow);
+                for (int i2 = 0; list != null && i2 < list.size(); i2++) {
+                    ExpandableNotificationRow expandableNotificationRow2 = list.get(i2);
+                    if (notificationChildren == null || !notificationChildren.contains(expandableNotificationRow2)) {
+                        if (expandableNotificationRow2.getParent() != null) {
+                            Log.wtf(TAG, "trying to add a notification child that already has a parent. class:" + expandableNotificationRow2.getParent().getClass() + "\n child: " + expandableNotificationRow2);
+                            ((ViewGroup) expandableNotificationRow2.getParent()).removeView(expandableNotificationRow2);
+                        }
+                        this.mVisualStabilityManager.notifyViewAddition(expandableNotificationRow2);
+                        expandableNotificationRow.addChildNotification(expandableNotificationRow2, i2);
+                        this.mListContainer.notifyGroupChildAdded(expandableNotificationRow2);
+                    }
+                }
+                zApplyChildOrder |= expandableNotificationRow.applyChildOrder(list, this.mVisualStabilityManager, this.mEntryManager);
+            }
+        }
+        if (zApplyChildOrder) {
+            this.mListContainer.generateChildOrderChangedEvent();
+        }
+    }
+
+    private void removeNotificationChildren() {
+        ArrayList<ExpandableNotificationRow> arrayList = new ArrayList();
+        for (int i = 0; i < this.mListContainer.getContainerChildCount(); i++) {
+            View containerChildAt = this.mListContainer.getContainerChildAt(i);
+            if (containerChildAt instanceof ExpandableNotificationRow) {
+                ExpandableNotificationRow expandableNotificationRow = (ExpandableNotificationRow) containerChildAt;
+                List<ExpandableNotificationRow> notificationChildren = expandableNotificationRow.getNotificationChildren();
+                List<ExpandableNotificationRow> list = this.mTmpChildOrderMap.get(expandableNotificationRow);
+                if (notificationChildren != null) {
+                    arrayList.clear();
+                    for (ExpandableNotificationRow expandableNotificationRow2 : notificationChildren) {
+                        if (list == null || !list.contains(expandableNotificationRow2)) {
+                            if (!expandableNotificationRow2.keepInParent()) {
+                                arrayList.add(expandableNotificationRow2);
+                            }
+                        }
+                    }
+                    for (ExpandableNotificationRow expandableNotificationRow3 : arrayList) {
+                        expandableNotificationRow.removeChildNotification(expandableNotificationRow3);
+                        if (this.mEntryManager.getNotificationData().get(expandableNotificationRow3.getStatusBarNotification().getKey()) == null) {
+                            this.mListContainer.notifyGroupChildRemoved(expandableNotificationRow3, expandableNotificationRow.getChildrenContainer());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    public void updateRowStates() {
+        Assert.isMainThread();
+        beginUpdate();
+        updateRowStatesInternal();
+        endUpdate();
+    }
+
+    private void updateRowStatesInternal() {
+        NotificationEntry logicalGroupSummary;
+        Trace.beginSection("NotificationViewHierarchyManager#updateRowStates");
+        int containerChildCount = this.mListContainer.getContainerChildCount();
+        boolean z = this.mStatusBarStateController.getState() == 1;
+        boolean zIsKeyguardLocked = isKeyguardLocked();
+        this.mListContainer.setMaxDisplayedNotifications(z ? this.mPresenter.getMaxNotificationsWhileLocked(true) : -1);
+        Stack stack = new Stack();
+        for (int i = containerChildCount - 1; i >= 0; i--) {
+            View containerChildAt = this.mListContainer.getContainerChildAt(i);
+            if (containerChildAt instanceof ExpandableNotificationRow) {
+                stack.push((ExpandableNotificationRow) containerChildAt);
+            }
+        }
+        int i2 = 0;
+        while (!stack.isEmpty()) {
+            ExpandableNotificationRow expandableNotificationRow = (ExpandableNotificationRow) stack.pop();
+            NotificationEntry entry = expandableNotificationRow.getEntry();
+            boolean zIsChildInGroupWithSummary = this.mGroupManager.isChildInGroupWithSummary(entry.notification);
+            expandableNotificationRow.setOnKeyguard(z);
+            if (!z) {
+                expandableNotificationRow.setSystemExpanded(this.mAlwaysExpandNonGroupedNotification || !(i2 != 0 || zIsChildInGroupWithSummary || expandableNotificationRow.isLowPriority()) || (ColorOSFeatureOption.isColorOSStyle() && ((NotificationMediaManager) Dependency.get(NotificationMediaManager.class)).isMediaNotification(entry)));
+            }
+            entry.getRow().setOnAmbient(this.mShadeController.get().isDozing());
+            int userId = entry.notification.getUserId();
+            boolean z2 = this.mGroupManager.isSummaryOfSuppressedGroup(entry.notification) && !entry.isRowRemoved();
+            boolean zShouldShowOnKeyguard = this.mLockscreenUserManager.shouldShowOnKeyguard(entry);
+            if (!zShouldShowOnKeyguard && this.mGroupManager.isChildInGroupWithSummary(entry.notification) && (logicalGroupSummary = this.mGroupManager.getLogicalGroupSummary(entry.notification)) != null && this.mLockscreenUserManager.shouldShowOnKeyguard(logicalGroupSummary)) {
+                zShouldShowOnKeyguard = true;
+            }
+            if (z2 || this.mLockscreenUserManager.shouldHideNotifications(userId) || ((z && !zShouldShowOnKeyguard) || ((ColorOSFeatureOption.isColorOSStyle() && zIsKeyguardLocked && hideNotificationInLockState(entry)) || (ColorOSFeatureOption.isColorOSStyle() && z && entry.isClose())))) {
+                entry.getRow().setVisibility(8);
+            } else {
+                boolean z3 = entry.getRow().getVisibility() == 8;
+                if (z3) {
+                    entry.getRow().setVisibility(0);
+                }
+                if (!zIsChildInGroupWithSummary && !entry.getRow().isRemoved()) {
+                    if (z3) {
+                        this.mListContainer.generateAddAnimation(entry.getRow(), !zShouldShowOnKeyguard);
+                    }
+                    i2++;
+                }
+            }
+            if (expandableNotificationRow.isSummaryWithChildren()) {
+                List<ExpandableNotificationRow> notificationChildren = expandableNotificationRow.getNotificationChildren();
+                for (int size = notificationChildren.size() - 1; size >= 0; size--) {
+                    stack.push(notificationChildren.get(size));
+                }
+            }
+            expandableNotificationRow.showAppOpsIcons(entry.mActiveAppOps);
+            expandableNotificationRow.setLastAudiblyAlertedMs(entry.lastAudiblyAlertedMs);
+        }
+        Trace.beginSection("NotificationPresenter#onUpdateRowStates");
+        this.mPresenter.onUpdateRowStates();
+        Trace.endSection();
+        Trace.endSection();
+    }
+
+    @Override // com.android.systemui.statusbar.notification.DynamicPrivacyController.Listener
+    public void onDynamicPrivacyChanged() {
+        if (this.mPerformingUpdate) {
+            Log.w(TAG, "onDynamicPrivacyChanged made a re-entrant call");
+        }
+        if (this.mIsHandleDynamicPrivacyChangeScheduled) {
+            return;
+        }
+        this.mIsHandleDynamicPrivacyChangeScheduled = true;
+        this.mHandler.post(new Runnable() { // from class: com.android.systemui.statusbar.-$$Lambda$NotificationViewHierarchyManager$VZHW9NMJkqBLUXo3lkuiamxmEXo
+            @Override // java.lang.Runnable
+            public final void run() {
+                this.f$0.onHandleDynamicPrivacyChanged();
+            }
+        });
+    }
+
+    /* JADX INFO: Access modifiers changed from: private */
+    public void onHandleDynamicPrivacyChanged() {
+        this.mIsHandleDynamicPrivacyChangeScheduled = false;
+        updateNotificationViews();
+    }
+
+    private void beginUpdate() {
+        if (this.mPerformingUpdate) {
+            LogUtil.normal(LogUtil.TAG_NOTIFICATION, TAG, "Re-entrant code during update.");
+        }
+        this.mPerformingUpdate = true;
+    }
+
+    private void endUpdate() {
+        if (!this.mPerformingUpdate) {
+            LogUtil.normal(LogUtil.TAG_NOTIFICATION, TAG, "Manager state has become desynced.");
+        }
+        this.mPerformingUpdate = false;
+    }
+
+    private boolean hideNotificationInLockState(NotificationEntry notificationEntry) {
+        KeyguardHelper keyguardHelper = (KeyguardHelper) NotificationCenterManager.getInstance().getHelper(KeyguardHelper.class);
+        return keyguardHelper != null && keyguardHelper.hideNotificationInLockState(notificationEntry);
+    }
+
+    private boolean isKeyguardLocked() {
+        KeyguardHelper keyguardHelper = (KeyguardHelper) NotificationCenterManager.getInstance().getHelper(KeyguardHelper.class);
+        return keyguardHelper != null && keyguardHelper.isShowing();
+    }
+}

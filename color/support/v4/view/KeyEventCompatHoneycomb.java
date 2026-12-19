@@ -1,0 +1,21 @@
+package color.support.v4.view;
+
+import android.view.KeyEvent;
+
+/* JADX INFO: loaded from: classes.dex */
+class KeyEventCompatHoneycomb {
+    KeyEventCompatHoneycomb() {
+    }
+
+    public static int normalizeMetaState(int i) {
+        return KeyEvent.normalizeMetaState(i);
+    }
+
+    public static boolean metaStateHasModifiers(int i, int i2) {
+        return KeyEvent.metaStateHasModifiers(i, i2);
+    }
+
+    public static boolean metaStateHasNoModifiers(int i) {
+        return KeyEvent.metaStateHasNoModifiers(i);
+    }
+}

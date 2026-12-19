@@ -1,0 +1,26 @@
+package com.android.systemui.appops;
+
+import android.content.Context;
+import android.os.Looper;
+import dagger.internal.Factory;
+import javax.inject.Provider;
+
+/* JADX INFO: loaded from: classes2.dex */
+public final class AppOpsControllerImpl_Factory implements Factory<AppOpsControllerImpl> {
+    private final Provider<Looper> bgLooperProvider;
+    private final Provider<Context> contextProvider;
+
+    public AppOpsControllerImpl_Factory(Provider<Context> provider, Provider<Looper> provider2) {
+        this.contextProvider = provider;
+        this.bgLooperProvider = provider2;
+    }
+
+    @Override // javax.inject.Provider
+    public AppOpsControllerImpl get() {
+        return new AppOpsControllerImpl(this.contextProvider.get(), this.bgLooperProvider.get());
+    }
+
+    public static AppOpsControllerImpl_Factory create(Provider<Context> provider, Provider<Looper> provider2) {
+        return new AppOpsControllerImpl_Factory(provider, provider2);
+    }
+}

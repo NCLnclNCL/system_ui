@@ -1,0 +1,31 @@
+package com.android.systemui;
+
+import android.content.Context;
+import android.hardware.SensorPrivacyManager;
+import dagger.internal.Factory;
+import dagger.internal.Preconditions;
+import javax.inject.Provider;
+
+/* JADX INFO: loaded from: classes2.dex */
+public final class DependencyProvider_ProvideSensorPrivacyManagerFactory implements Factory<SensorPrivacyManager> {
+    private final Provider<Context> contextProvider;
+    private final DependencyProvider module;
+
+    public DependencyProvider_ProvideSensorPrivacyManagerFactory(DependencyProvider dependencyProvider, Provider<Context> provider) {
+        this.module = dependencyProvider;
+        this.contextProvider = provider;
+    }
+
+    @Override // javax.inject.Provider
+    public SensorPrivacyManager get() {
+        return (SensorPrivacyManager) Preconditions.checkNotNull(this.module.provideSensorPrivacyManager(this.contextProvider.get()), "Cannot return null from a non-@Nullable @Provides method");
+    }
+
+    public static DependencyProvider_ProvideSensorPrivacyManagerFactory create(DependencyProvider dependencyProvider, Provider<Context> provider) {
+        return new DependencyProvider_ProvideSensorPrivacyManagerFactory(dependencyProvider, provider);
+    }
+
+    public static SensorPrivacyManager proxyProvideSensorPrivacyManager(DependencyProvider dependencyProvider, Context context) {
+        return (SensorPrivacyManager) Preconditions.checkNotNull(dependencyProvider.provideSensorPrivacyManager(context), "Cannot return null from a non-@Nullable @Provides method");
+    }
+}
